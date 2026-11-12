@@ -8,8 +8,7 @@ import AppKit
 /// A published progress does not put a progress bar in this window, and the
 /// bytes land in a hidden partial name until the copy finishes, so Finder has
 /// no destination icon to badge while the work is going on. The panel below is
-/// the visible surface: an `NSProgressIndicator` bound with `observedProgress`
-/// to that same `Progress`, shown as soon as the operation starts. The copy
+/// the visible surface: an `NSProgressIndicator` that follows that same `Progress` (set by hand on each update, because `observedProgress` needs macOS 14 and the app targets macOS 13), shown as soon as the operation starts. The copy
 /// itself stays on the job queue; this type only touches AppKit on the main thread.
 final class TransferProgress: NSObject {
     enum Kind {
@@ -192,6 +191,23 @@ final class TransferProgress: NSObject {
         // line names the nested file, if it is a different one.
         let fileLine = snap.total == 0 || name != itemName ? name : ""
         applyText(title: title, file: fileLine, detail: detail)
+        syncBar()
+    }
+
+    /// Indeterminate while the size is unknown, then the fraction of `progress` that is done.
+    private func syncBar() {
+        if progress.totalUnitCount > 0 {
+            if bar.isIndeterminate {
+                bar.stopAnimation(nil)
+                bar.isIndeterminate = false
+                bar.minValue = 0
+                bar.maxValue = 1
+            }
+            bar.doubleValue = progress.fractionCompleted
+        } else if !bar.isIndeterminate {
+            bar.isIndeterminate = true
+            bar.startAnimation(nil)
+        }
     }
 
     private func applyText(title: String, file: String, detail: String) {
@@ -236,7 +252,6 @@ final class TransferProgress: NSObject {
         bar.style = .bar
         bar.controlSize = .small
         bar.isIndeterminate = true
-        bar.observedProgress = progress
         bar.startAnimation(nil)
         bar.translatesAutoresizingMaskIntoConstraints = false
         bar.setContentHuggingPriority(.defaultLow, for: .horizontal)
