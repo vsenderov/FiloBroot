@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import QuickLookThumbnailing
+import UniformTypeIdentifiers
 
 /// Image thumbnails via ImageIO: uses the embedded EXIF thumbnail when one
 /// exists, else a subsampled decode (PLAN §4 thumbs; moves into the Rust
@@ -57,6 +58,18 @@ final class ThumbnailLoader {
             done(hit)
             return nil
         }
+        // Quick Look draws text files as a white page using the current
+        // appearance's text colour. In Dark Mode the glyphs go light and the
+        // page stays white, so the thumbnail is illegible. Draw those
+        // ourselves with fixed dark text on a white page.
+        if Self.isTextDocument(path) {
+            queue.addOperation { [cache] in
+                let image = Self.makeTextThumbnail(path, side: side, scale: scale)
+                if let image { cache.setObject(image, forKey: k) }
+                OperationQueue.main.addOperation { done(image) }
+            }
+            return nil
+        }
         let request = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: path), size: CGSize(width: side, height: side),
                                                    scale: scale, representationTypes: .thumbnail)
         QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [cache] rep, _ in
@@ -80,6 +93,100 @@ final class ThumbnailLoader {
 
     private func key(_ path: String, _ pixels: Int) -> NSString {
         "\(pixels)|\(path)" as NSString
+    }
+
+    /// Markdown and other text types whose Quick Look thumbnail is a white
+    /// page. The short extension list covers types that sometimes have no
+    /// public.text UTI; everything else that conforms to public.text is
+    /// included, except RTF, which would show raw markup if read as plain
+    /// text.
+    private static let textExtensions: Set<String> = [
+        "md", "markdown", "mdown", "mkd", "mdx", "txt", "text",
+    ]
+
+    private static func isTextDocument(_ path: String) -> Bool {
+        let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+        if textExtensions.contains(ext) { return true }
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return false }
+        if type.conforms(to: .rtf) || type.conforms(to: .rtfd) { return false }
+        return type.conforms(to: .text)
+    }
+
+    /// First few kilobytes as text, or nil if the file looks binary.
+    private static func previewText(from url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        let data = (try? handle.read(upToCount: 8192)) ?? Data()
+        if data.contains(0) { return nil }
+        guard var text = String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: .isoLatin1)
+        else { return nil }
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        return text
+    }
+
+    /// A portrait white page with fixed dark text, baked into a bitmap so
+    /// the colours cannot flip with the appearance.
+    private static func makeTextThumbnail(_ path: String, side: CGFloat, scale: CGFloat) -> NSImage? {
+        let url = URL(fileURLWithPath: path)
+        // Reading a cloud placeholder would download the whole file.
+        if let status = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus,
+           status != .current {
+            return nil
+        }
+        guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return nil }
+        let text = previewText(from: url) ?? ""
+
+        let px = max(Int((side * scale).rounded()), 1)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return nil }
+        rep.size = NSSize(width: side, height: side)
+        guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        if !ctx.isFlipped {
+            let flip = NSAffineTransform()
+            flip.translateX(by: 0, y: side)
+            flip.scaleX(by: 1, y: -1)
+            flip.concat()
+        }
+
+        NSColor.clear.setFill()
+        NSRect(x: 0, y: 0, width: side, height: side).fill()
+
+        let pageW = side * 0.72
+        let pageH = side * 0.90
+        let page = NSRect(x: (side - pageW) / 2, y: (side - pageH) / 2, width: pageW, height: pageH)
+        let outline = NSBezierPath(roundedRect: page, xRadius: 3, yRadius: 3)
+        NSColor.white.setFill()
+        outline.fill()
+        NSColor(calibratedWhite: 0.75, alpha: 1).setStroke()
+        outline.lineWidth = max(1 / max(scale, 1), 0.5)
+        outline.stroke()
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.alignment = .left
+        let fontSize = max(8, (side * 0.11).rounded())
+        // Fixed dark grey, never labelColor / textColor (those go light in Dark Mode).
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: fontSize),
+            .foregroundColor: NSColor(calibratedWhite: 0.15, alpha: 1),
+            .paragraphStyle: paragraph,
+        ]
+        NSGraphicsContext.current?.saveGraphicsState()
+        outline.addClip()
+        (text as NSString).draw(in: page.insetBy(dx: 6, dy: 6), withAttributes: attrs)
+        NSGraphicsContext.current?.restoreGraphicsState()
+
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: NSSize(width: side, height: side))
+        image.addRepresentation(rep)
+        image.isTemplate = false
+        return image
     }
 
     private static func makeThumbnail(_ path: String, pixels: Int) -> NSImage? {
