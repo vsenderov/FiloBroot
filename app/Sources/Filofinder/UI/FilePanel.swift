@@ -692,7 +692,7 @@ final class GridTile: NSCollectionViewItem {
         // aimed at the folder; let them fall through to the collection view.
         thumb.unregisterDraggedTypes()
         name.font = .systemFont(ofSize: Z(10))
-        name.textColor = .labelColor.withAlphaComponent(0.8)
+        name.textColor = .labelColor
         name.alignment = .center
         name.lineBreakMode = .byWordWrapping
         name.maximumNumberOfLines = 2
@@ -816,7 +816,7 @@ final class GridTile: NSCollectionViewItem {
         name.layer?.cornerRadius = 5
         name.layer?.backgroundColor = selected ? accent.cgColor : NSColor.clear.cgColor
         name.attributedStringValue = Tags.label(displayText, colors: tagColors, font: .systemFont(ofSize: labelSize),
-                                                textColor: selected ? .white : .labelColor.withAlphaComponent(0.85),
+                                                textColor: selected ? .white : .labelColor,
                                                 alignment: .center)
         // Finder icon view: no borders and no card. State shows only as a
         // rounded backdrop behind the icon plus the blue name pill.
