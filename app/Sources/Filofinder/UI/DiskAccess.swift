@@ -111,6 +111,6 @@ final class DiskAccessSheet: NSWindowController {
     }
 
     @objc private func openSettings() { NSWorkspace.shared.open(DiskAccess.settingsURL) }
-    @objc private func revealApp() { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
+    @objc private func revealApp() { ContextMenuBuilder.revealInFinder([Bundle.main.bundleURL]) }
     @objc private func later() { close(granted: false) }
 }

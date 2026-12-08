@@ -200,11 +200,41 @@ final class ContextMenuBuilder: NSObject {
     }
 
     @objc private func showInFinder() {
-        NSWorkspace.shared.activateFileViewerSelecting(urls)
+        Self.revealInFinder(urls)
     }
 
     @objc private func showFolderInFinder() {
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: fm.activeTab.path)])
+        Self.revealInFinder([URL(fileURLWithPath: fm.activeTab.path)], openFolder: true)
+    }
+
+    /// FiloBroot: Finder's own reveal reuses an existing Finder window, which may sit on another AeroSpace workspace, so focus jumps there. Ask Finder over AppleScript for a new window instead (a new window opens on the current workspace) and select the items in it. `openFolder` shows the folder itself rather than selecting it in its parent. Falls back to the plain reveal if the script fails, for example when Automation permission is denied.
+    static func revealInFinder(_ urls: [URL], openFolder: Bool = false) {
+        guard let first = urls.first?.standardizedFileURL else { return }
+        let folder = openFolder ? first : first.deletingLastPathComponent()
+        let items = openFolder ? [] : urls.map(\.standardizedFileURL).filter { $0.deletingLastPathComponent().path == folder.path }
+        if finderNewWindow(folder: folder.path, selecting: items.map(\.path)) { return }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
+
+    private static func finderNewWindow(folder: String, selecting items: [String]) -> Bool {
+        func file(_ path: String) -> String {
+            let quoted = path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            return "(POSIX file \"\(quoted)\" as alias)"
+        }
+        let select = items.isEmpty ? "" : "set selection to {\(items.map(file).joined(separator: ", "))}"
+        let source = """
+        set theFolder to \(file(folder))
+        tell application id "com.apple.finder"
+            make new Finder window to theFolder
+            \(select)
+            activate
+        end tell
+        """
+        guard let script = NSAppleScript(source: source) else { return false }
+        var error: NSDictionary?
+        script.executeAndReturnError(&error)
+        if let error { NSLog("FiloBroot: Finder AppleScript failed: \(error)") }
+        return error == nil
     }
 
     @objc private func openTerminal() {
