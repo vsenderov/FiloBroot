@@ -41,6 +41,12 @@ final class ToolbarView: DraggableBackgroundView {
     private var previewButton: NSButton!
     private var zipGroup: NSStackView!
     private var createZipButton: NSButton!
+    // Overflow: steps hide the least important buttons first (see fitToWidth).
+    private var collapseSteps: [[NSView]] = []
+    private var collapsedSteps = 0
+    private var lastFitWidth: CGFloat = -1   // width the collapse level was last computed for
+    private var lastFitKey = -1              // split/grid state it was computed for
+    private var fitScheduled = false
 
     init(fm: FileManagerWindowController) {
         self.fm = fm
@@ -75,11 +81,12 @@ final class ToolbarView: DraggableBackgroundView {
         binActionButton = b("trash", "Move to Recycle Bin (Del)", #selector(FileManagerWindowController.moveToBin(_:)))
         deleteButton = b("xmark.bin", "Delete permanently (⌘Del)", #selector(FileManagerWindowController.deletePermanently(_:)))
         deleteButton.contentTintColor = .systemRed
+        let sepNew = UI.separator(), sepSelect = UI.separator(), sepPaste = UI.separator(), sepUndo = UI.separator()
         cluster.setViews([
-            newFolderButton, UI.separator(),
-            multiButton, selectAllButton, UI.separator(),
-            copyButton, cutButton, pasteButton, UI.separator(),
-            undoButton, redoButton, UI.separator(),
+            newFolderButton, sepNew,
+            multiButton, selectAllButton, sepSelect,
+            copyButton, cutButton, pasteButton, sepPaste,
+            undoButton, redoButton, sepUndo,
             binActionButton, deleteButton,
         ])
 
@@ -99,8 +106,9 @@ final class ToolbarView: DraggableBackgroundView {
         zipGroup = UI.hstack([UI.separator(), createZipButton])
         textSmallerButton = b("textformat.size.smaller", "Smaller Name Text (⌥⌘−)", #selector(FileManagerWindowController.textSmaller(_:)))
         textLargerButton = b("textformat.size.larger", "Larger Name Text (⌥⌘+)", #selector(FileManagerWindowController.textLarger(_:)))
-        viewControls = UI.hstack([listButton, gridButton, UI.separator(), zoomOutButton, zoomInButton,
-                                  UI.separator(), textSmallerButton, textLargerButton,
+        let sepZoom = UI.separator(), sepText = UI.separator()
+        viewControls = UI.hstack([listButton, gridButton, sepZoom, zoomOutButton, zoomInButton,
+                                  sepText, textSmallerButton, textLargerButton,
                                   pageGroup, zipGroup])
 
         // Mac app, not a browser tool: no "Clear storage" button and no private
@@ -110,10 +118,26 @@ final class ToolbarView: DraggableBackgroundView {
         // folder-tree toggle at the far left.
         optionsButton = UI.iconButton("slider.horizontal.3", "View Options", target: self, action: #selector(showViewOptions(_:)))
         trashButton = b("trash.circle", "Open Trash", #selector(FileManagerWindowController.openTrash(_:)))
-        let trailing = UI.hstack([viewControls, UI.separator(), optionsButton, trashButton, UI.separator(), previewGroup], spacing: 10)
+        let sepView = UI.separator(), sepPreview = UI.separator()
+        let trailing = UI.hstack([viewControls, sepView, optionsButton, trashButton, sepPreview, previewGroup], spacing: 10)
         trailingZone = trailing
+        // Hidden first → last. Each step's comment names where the action stays reachable.
+        collapseSteps = [
+            [textSmallerButton, textLargerButton, sepText],  // View menu: Bigger/Smaller Name Text (⌥⌘+ / ⌥⌘−)
+            [zoomOutButton, zoomInButton, sepZoom],          // View menu: Bigger/Smaller Icons (⌘+ / ⌘−)
+            [trashButton],                                   // NOT in MainMenu: add "Open Trash" to View Options first
+            [undoButton, sepUndo],                           // ⌘Z
+            [multiButton, selectAllButton, sepSelect],       // Select All is ⌘A; multi-select has NO menu item: add to View Options first
+            [viewControls, sepView],                         // List/Grid: ⌘1 / ⌘2 and View Options
+            [previewButton, sepPreview],                     // View Options → Preview Pane (⌘P)
+            [cutButton],                                     // ⌘X
+        ]
+        // The trailing zone sits in a clipping host so its natural width no
+        // longer forces the window open; fitToWidth() hides buttons before
+        // anything is actually clipped.
+        let trailingHost = ClipHost(content: trailing)
         addSubview(left)
-        addSubview(trailing)
+        addSubview(trailingHost)
         addSubview(cluster)
         // The action cluster floats: it sits above the focused pane and
         // slides when focus moves (captools "spacer A").
@@ -122,11 +146,11 @@ final class ToolbarView: DraggableBackgroundView {
             // Room for the window's close/minimise/zoom buttons.
             left.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 80),
             left.centerYAnchor.constraint(equalTo: centerYAnchor),
-            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
+            trailingHost.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            trailingHost.centerYAnchor.constraint(equalTo: centerYAnchor),
             cluster.centerYAnchor.constraint(equalTo: centerYAnchor),
             cluster.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor, constant: 10),
-            cluster.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -10).withPriority(.init(900)),
+            cluster.trailingAnchor.constraint(lessThanOrEqualTo: trailingHost.leadingAnchor, constant: -10).withPriority(.init(900)),
             clusterLeading.withPriority(.init(800)),
         ])
     }
@@ -134,6 +158,47 @@ final class ToolbarView: DraggableBackgroundView {
     override func layout() {
         super.layout()
         positionCluster(animated: false)
+        // Never touch isHidden (or anything else that invalidates constraints)
+        // from inside layout(): NSStackView reacts by calling
+        // setNeedsUpdateConstraints, which throws while the window is laying out
+        // during a live resize. Schedule the collapse for the next run-loop turn.
+        if bounds.width != lastFitWidth { scheduleFit() }
+    }
+
+    private func scheduleFit() {
+        guard !fitScheduled else { return }
+        fitScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.fitScheduled = false
+            self.fitToWidth()
+        }
+    }
+
+    /// Hides buttons step by step (collapseSteps) until the three zones fit the
+    /// bar. Natural widths come from the stacks' fitting sizes, so this does not
+    /// depend on the current (clipped) frames. Runs from scheduleFit(), never
+    /// from inside layout(). The width it ran for is remembered, so the layout
+    /// pass its own changes cause does not schedule it again.
+    private func fitToWidth() {
+        guard let leftZone, bounds.width > 0 else { return }
+        lastFitWidth = bounds.width
+        func setHidden(upTo n: Int) {
+            for (i, views) in collapseSteps.enumerated() {
+                let hide = i < n
+                views.forEach { if $0.isHidden != hide { $0.isHidden = hide } }
+            }
+        }
+        func needed() -> CGFloat {
+            80 + leftZone.fittingSize.width + 10 + cluster.fittingWidth + 10 + trailingZone.fittingSize.width + 10
+        }
+        var n = 0
+        setHidden(upTo: 0)
+        while n < collapseSteps.count, needed() > bounds.width {
+            n += 1
+            setHidden(upTo: n)
+        }
+        collapsedSteps = n
     }
 
     /// Puts the cluster over the focused pane: after the left buttons in
@@ -215,6 +280,10 @@ final class ToolbarView: DraggableBackgroundView {
                                       accessibilityDescription: "Preview")
         previewButton.toolTip = fm.showPreview ? "Hide Preview Pane" : "Show Preview Pane"
         zipGroup.isHidden = true // Create ZIP arrives in v0.2
+        // Split view / grid view show or hide button groups, which changes the
+        // width needed: have the collapse level recomputed on the next layout.
+        let fitKey = (fm.splitMode ? 1 : 0) + (fm.viewMode == .grid ? 2 : 0)
+        if fitKey != lastFitKey { lastFitKey = fitKey; lastFitWidth = -1; needsLayout = true }
     }
 
     /// Finder-style View Options menu: every display setting in one place.
@@ -276,6 +345,7 @@ final class ActionCluster: NSView {
         wantsLayer = true
         layer?.cornerRadius = 9
         layer?.borderWidth = 1
+        layer?.masksToBounds = true // an over-wide stack is clipped by the pill, never forces the window open
         translatesAutoresizingMaskIntoConstraints = false
         strip.wantsLayer = true
         strip.translatesAutoresizingMaskIntoConstraints = false
@@ -287,11 +357,21 @@ final class ActionCluster: NSView {
             strip.bottomAnchor.constraint(equalTo: bottomAnchor),
             strip.widthAnchor.constraint(equalToConstant: Z(4)),
             stack.leadingAnchor.constraint(equalTo: strip.trailingAnchor, constant: 6),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
         ])
+        // Pill width follows the stack. The priority must stay BELOW 490
+        // (NSLayoutPriority.dragThatCannotResizeWindow): AppKit treats anything
+        // above it as "the window may not be dragged narrower than this", which
+        // kept the window at the toolbar's full width and stopped fitToWidth()
+        // from ever running.
+        let fit = widthAnchor.constraint(equalTo: stack.widthAnchor, constant: Z(4) + 12)
+        fit.priority = .init(480)
+        fit.isActive = true
     }
+
+    /// Natural pill width with the currently visible buttons.
+    var fittingWidth: CGFloat { stack.fittingSize.width + Z(4) + 12 }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -307,4 +387,28 @@ final class ActionCluster: NSView {
     }
 
     override var wantsUpdateLayer: Bool { true }
+}
+
+/// Holds a stack that may be wider than the room it gets. The stack keeps its
+/// natural width; the host follows it at below-required priority and clips the
+/// overflow, so the stack's own minimum width no longer sets the window's.
+final class ClipHost: NSView {
+    init(content: NSView) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        let fit = widthAnchor.constraint(equalTo: content.widthAnchor)
+        fit.priority = .init(470) // below 490 so it never resists window resizing; gives way before the action cluster (480)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: leadingAnchor),
+            content.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalTo: content.heightAnchor),
+            fit,
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 }

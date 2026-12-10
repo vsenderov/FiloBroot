@@ -45,6 +45,8 @@ final class BreadcrumbBar: NSVisualEffectView {
         let nav = NavCapsule(backButton, forwardButton)
         let row = UI.hstack([nav, refreshButton, home, crumbsClip, search], spacing: 6)
         row.setCustomSpacing(10, after: nav)
+        // FiloBroot: let the bar get narrower than its contents (the crumbs clip already cuts the path off) instead of holding the window wide.
+        row.setClippingResistancePriority(.defaultLow, for: .horizontal)
         addSubview(row)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),

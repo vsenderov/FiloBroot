@@ -88,7 +88,8 @@ final class FileManagerWindowController: NSWindowController, NSWindowDelegate, N
         window.toolbar = NSToolbar(identifier: "FiloBrootMain")
         window.toolbarStyle = .unified
         window.tabbingMode = .disallowed // captools has its own tab bar
-        window.minSize = NSSize(width: 900, height: 480)
+        // FiloBroot: 900 pt kept the window from getting narrow in a tiled layout; the breadcrumb bar clips its path, so a smaller minimum is fine.
+        window.minSize = NSSize(width: 280, height: 480)
         window.setFrameAutosaveName("FilofinderMain")
         if window.frame.origin == .zero { window.center() }
         super.init(window: window)

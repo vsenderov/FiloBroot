@@ -13,9 +13,18 @@ final class TabBarView: NSVisualEffectView {
         blendingMode = .withinWindow
         state = .followsWindowActiveState
         let scroll = NSScrollView()
+        scroll.contentView = FixedYClipView()          // the strip can never be scrolled up/down
         scroll.drawsBackground = false
         scroll.hasHorizontalScroller = false
+        scroll.hasVerticalScroller = false
+        scroll.verticalScrollElasticity = .none
+        scroll.automaticallyAdjustsContentInsets = false // no titlebar/toolbar inset pushing the strip down
+        scroll.contentInsets = NSEdgeInsetsZero
         scroll.translatesAutoresizingMaskIntoConstraints = false
+        // The height is locked here too (not only by the controller), so no
+        // stack/split layout can squash it.
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .vertical)
         let doc = FlippedView()
         doc.translatesAutoresizingMaskIntoConstraints = false
         doc.addSubview(stack)
@@ -26,7 +35,7 @@ final class TabBarView: NSVisualEffectView {
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            doc.heightAnchor.constraint(equalTo: scroll.heightAnchor),
+            doc.heightAnchor.constraint(equalTo: scroll.contentView.heightAnchor),
             stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
             stack.centerYAnchor.constraint(equalTo: doc.centerYAnchor),
@@ -35,6 +44,8 @@ final class TabBarView: NSVisualEffectView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Z(34)) }
 
     func update() {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -52,6 +63,17 @@ final class TabBarView: NSVisualEffectView {
 
 private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// Clip view that only ever scrolls horizontally: whatever moves it (trackpad
+/// rubber-band, an automatic inset, scrollRectToVisible) the strip's vertical
+/// origin stays at 0, so the tabs can't drift down and get cut off.
+private final class FixedYClipView: NSClipView {
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var r = super.constrainBoundsRect(proposedBounds)
+        r.origin.y = 0
+        return r
+    }
 }
 
 private final class TabChip: NSView {

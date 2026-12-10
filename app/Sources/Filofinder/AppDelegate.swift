@@ -36,6 +36,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Folders open in a new tab; files (and packages such as .app) open
     /// their folder with the file selected.
     func application(_ application: NSApplication, open urls: [URL]) {
+        // filobroot://new-window (the "New FiloBroot Window" helper) opens a new window.
+        // If the URL launched the app, the launch window already is that window.
+        if urls.contains(where: { $0.scheme == "filobroot" }) {
+            if launched {
+                openWindow(path: nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            return
+        }
         guard launched else { pendingOpen += urls; return }
         let controller = frontController()
         var files: [String] = []
