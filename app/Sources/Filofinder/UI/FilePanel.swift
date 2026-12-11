@@ -66,6 +66,28 @@ final class FilePanel: NSView {
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification,
                                                object: gridScroll.contentView)
         gridScroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(tagColorsLoaded(_:)), name: Tags.colorsLoaded, object: nil)
+    }
+
+    /// Tag colours are read in the background; paint them on the rows that
+    /// are on screen once they arrive (rows off screen pick them up from the
+    /// cache when they scroll in). Ported from upstream FiloFinder 31c7daf.
+    @objc private func tagColorsLoaded(_ note: Notification) {
+        guard let paths = note.object as? Set<String> else { return }
+        if mode == .grid {
+            for case let tile as GridTile in grid.visibleItems() where paths.contains(tile.path) {
+                tile.setTagColors(Tags.colorsFor(tile.path))
+            }
+        } else {
+            let column = list.column(withIdentifier: .init("name"))
+            guard column >= 0 else { return }
+            let visible = list.rows(in: list.visibleRect)
+            for row in visible.location..<NSMaxRange(visible) {
+                guard let cell = list.view(atColumn: column, row: row, makeIfNecessary: false) as? ListCell,
+                      paths.contains(cell.path) else { continue }
+                cell.setTagColors(Tags.colorsFor(cell.path))
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -394,6 +416,7 @@ extension FilePanel: NSTableViewDataSource, NSTableViewDelegate {
             cell.nameFontSize = ListCell.nameSize(fm.textSize)
             cell.tagColors = Tags.colorsFor(tab.fullPath(entry.name))
             let path = tab.fullPath(entry.name)
+            cell.path = path
             if tab.isTree {
                 // broot tree row: indented by depth, matched characters highlighted.
                 cell.indent = CGFloat(max(Int(entry.depth) - 1, 0)) * Z(16)
@@ -672,7 +695,7 @@ final class GridTile: NSCollectionViewItem {
     private let backdrop = NSView()
     private var op: Operation?
     private var qlRequest: QLThumbnailGenerator.Request?
-    private var path = ""
+    private(set) var path = ""
     private var previewing = false
     var labelSize: CGFloat = 10
     private var labelHeightConstraint: NSLayoutConstraint?
@@ -793,6 +816,13 @@ final class GridTile: NSCollectionViewItem {
             if entry.kind == .file { quickLook() }
             else if entry.kind == .package { setThumbSize(cell * 0.5) }
         }
+        updateLook()
+    }
+
+    /// Tag colours that arrived after the tile was drawn.
+    func setTagColors(_ colors: [NSColor]) {
+        guard colors != tagColors else { return }
+        tagColors = colors
         updateLook()
     }
 
@@ -920,11 +950,23 @@ final class ListCell: NSTableCellView {
     }
 
     var tagColors: [NSColor] = []
+    /// Full path of the row this cell shows (name column only).
+    var path = ""
+    /// The last setName arguments, to redraw the label when tag colours arrive.
+    private var lastName: (name: String, icon: NSImage, hidden: Bool, matches: [UInt32], dimmed: Bool)?
+
+    /// Tag colours that arrived after the row was drawn.
+    func setTagColors(_ colors: [NSColor]) {
+        guard colors != tagColors else { return }
+        tagColors = colors
+        if let n = lastName { setName(n.name, icon: n.icon, hidden: n.hidden, matches: n.matches, dimmed: n.dimmed) }
+    }
 
     /// `matches` are broot's matched character positions in `name`
     /// (Unicode scalar indices); `dimmed` greys rows shown only as parents
     /// of matches, like broot does.
     func setName(_ name: String, icon image: NSImage, hidden: Bool, matches: [UInt32] = [], dimmed: Bool = false) {
+        lastName = (name, image, hidden, matches, dimmed)
         let s = NSMutableAttributedString(attributedString: Tags.label(
             name, colors: tagColors, font: .systemFont(ofSize: nameFontSize),
             textColor: dimmed ? .secondaryLabelColor : .labelColor, alignment: .left))
