@@ -32,6 +32,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// The URL schemes this bundle declares in Info.plist (filobroot), so a renamed copy of the app answers its own scheme.
+    private static let ownURLSchemes: Set<String> = {
+        let types = Bundle.main.infoDictionary?["CFBundleURLTypes"] as? [[String: Any]] ?? []
+        return Set(types.flatMap { ($0["CFBundleURLSchemes"] as? [String]) ?? [] }.map { $0.lowercased() })
+    }()
+
     /// Open Documents ('odoc'): `open -a FiloBroot <path>`, dropping onto the
     /// Dock icon, "Open With", or a folder handed to the default viewer.
     /// Folders open in a new tab; files (and packages such as .app) open
@@ -39,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         // filobroot://new-window (the "New FiloBroot Window" helper) opens a new window.
         // If the URL launched the app, the launch window already is that window.
-        if urls.contains(where: { $0.scheme == "filobroot" }) {
+        if urls.contains(where: { Self.ownURLSchemes.contains($0.scheme?.lowercased() ?? "") }) {
             // A cold start can deliver the URL just after didFinishLaunching has opened the
             // start-up window; that window then already is the requested one.
             let isLaunchWindow = Date().timeIntervalSince(launchTime) < 2 && windows.count == 1
