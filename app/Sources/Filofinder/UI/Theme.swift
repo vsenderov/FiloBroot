@@ -40,8 +40,9 @@ enum Tone {
 
     var color: NSColor {
         switch self {
-        case .left: .systemBlue
-        case .right: .systemOrange
+        // FiloBroot: both panes use the system accent colour, so focus shows
+        // only by which pane has the ring, not by a colour per side (#7).
+        case .left, .right: .controlAccentColor
         case .bin: .systemPink
         case .preview: .systemYellow
         }
