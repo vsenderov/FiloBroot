@@ -42,9 +42,9 @@ final class DiskAccessSheet: NSWindowController {
         let icon = NSImageView(image: NSImage(systemSymbolName: "externaldrive.badge.checkmark", accessibilityDescription: nil) ?? NSImage())
         icon.symbolConfiguration = .init(pointSize: Z(40), weight: .light)
         icon.contentTintColor = .controlAccentColor
-        let title = UI.label("Let FiloBroot work with your whole disk", size: 17, weight: .semibold, color: .labelColor)
+        let title = UI.label("Let \(AppName.current) work with your whole disk", size: 17, weight: .semibold, color: .labelColor)
         let body = UI.label("""
-            Filofinder is a file manager, so it needs Full Disk Access to show every folder — including the \
+            \(AppName.current) is a file manager, so it needs Full Disk Access to show every folder — including the \
             Trash, Mail and other protected places — without macOS asking again and again.
             """, size: 12, color: .secondaryLabelColor)
         body.lineBreakMode = .byWordWrapping
@@ -52,8 +52,8 @@ final class DiskAccessSheet: NSWindowController {
         body.preferredMaxLayoutWidth = 440
         let steps = UI.label("""
             1.  Click “Open Settings”.
-            2.  Turn on Filofinder in the Full Disk Access list.
-                 (Not listed? Click +, then choose Filofinder.)
+            2.  Turn on \(AppName.current) in the Full Disk Access list.
+                 (Not listed? Click +, then choose \(AppName.current).)
             3.  Come back — this window closes by itself.
             """, size: 12, color: .labelColor)
         steps.lineBreakMode = .byWordWrapping
@@ -63,7 +63,7 @@ final class DiskAccessSheet: NSWindowController {
         let open = NSButton(title: "Open Settings", target: self, action: #selector(openSettings))
         open.keyEquivalent = "\r"
         open.bezelStyle = .rounded
-        let reveal = NSButton(title: "Show FiloBroot App", target: self, action: #selector(revealApp))
+        let reveal = NSButton(title: "Show \(AppName.current) App", target: self, action: #selector(revealApp))
         reveal.bezelStyle = .rounded
         reveal.toolTip = "Shows the app in Finder so you can drag it into the Full Disk Access list"
         let later = NSButton(title: "Later", target: self, action: #selector(later))
