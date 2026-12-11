@@ -298,8 +298,8 @@ final class ContextMenuBuilder: NSObject {
 
     private static func showGhosttyAutomationAlert() {
         let alert = NSAlert()
-        alert.messageText = "FiloBroot could not open a Ghostty window"
-        alert.informativeText = "Allow FiloBroot to control Ghostty under System Settings > Privacy & Security > Automation, and make sure Ghostty is version 1.3 or newer."
+        alert.messageText = "\(AppName.current) could not open a Ghostty window"
+        alert.informativeText = "Allow \(AppName.current) to control Ghostty under System Settings > Privacy & Security > Automation, and make sure Ghostty is version 1.3 or newer."
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Open Privacy Settings")
         if alert.runModal() == .alertSecondButtonReturn,
