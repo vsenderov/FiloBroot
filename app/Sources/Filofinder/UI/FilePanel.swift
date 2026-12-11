@@ -1147,9 +1147,9 @@ final class AccessNeededView: NSView {
     func show(for tab: Tab) {
         path = tab.path
         let name = tab.isTrash ? "the Trash" : "“\(tab.name)”"
-        title.stringValue = "\(AppName.current) needs permission to show \(name)"
+        title.stringValue = "FiloBroot needs permission to show \(name)"
         body.stringValue = "macOS protects this location. In System Settings → Privacy & Security → Full Disk Access, "
-            + "turn on \(AppName.current), then click Try Again. \(AppName.current) only reads folders you open."
+            + "turn on FiloBroot, then click Try Again. FiloBroot only reads folders you open."
     }
 
     @objc private func openSettings() {
