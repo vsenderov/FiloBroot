@@ -318,6 +318,10 @@ extension FilePanel: NSCollectionViewDataSource, NSCollectionViewDelegate {
 
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) { selectionChanged() }
 
+    // Deselecting (a click on empty space, ⌘-click on a selected tile) is a
+    // selection change too; without this the "N selected" count went stale.
+    func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { selectionChanged() }
+
     /// Live selection-box feedback: AppKit reports which tiles the box covers
     /// before the selection is committed; tiles light up from their
     /// highlightState, and the count pill follows the pointer.
