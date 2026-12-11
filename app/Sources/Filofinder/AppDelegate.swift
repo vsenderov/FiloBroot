@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var launched = false
+    private var launchTime = Date.distantPast
     private var pendingReveal: [String]?
     private var pendingOpen: [URL] = []
 
@@ -39,10 +40,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // filobroot://new-window (the "New FiloBroot Window" helper) opens a new window.
         // If the URL launched the app, the launch window already is that window.
         if urls.contains(where: { $0.scheme == "filobroot" }) {
-            if launched {
+            // A cold start can deliver the URL just after didFinishLaunching has opened the
+            // start-up window; that window then already is the requested one.
+            let isLaunchWindow = Date().timeIntervalSince(launchTime) < 2 && windows.count == 1
+            if launched && !isLaunchWindow {
                 openWindow(path: nil)
-                NSApp.activate(ignoringOtherApps: true)
             }
+            NSApp.activate(ignoringOtherApps: true)
             return
         }
         guard launched else { pendingOpen += urls; return }
@@ -100,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         askForDiskAccessIfNeeded()
         launched = true
+        launchTime = Date()
         if let paths = pendingReveal { pendingReveal = nil; reveal(paths) }
         if !pendingOpen.isEmpty {
             let urls = pendingOpen

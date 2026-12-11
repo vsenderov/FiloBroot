@@ -248,20 +248,38 @@ final class ContextMenuBuilder: NSObject {
     static func terminal(at path: String) {
         let ws = NSWorkspace.shared
         let folder = URL(fileURLWithPath: path)
+        let terminalID = "com.apple.Terminal"
+        // FiloBroot: remember the focused AeroSpace workspace (nil when AeroSpace is missing or not
+        // running) and which terminal windows exist, so the new window can be put back on this
+        // workspace if the terminal app creates it elsewhere and AeroSpace follows it.
+        let home = aerospace(["list-workspaces", "--focused"])
         // FiloBroot: prefer Ghostty when installed. Opening a folder with Ghostty adds a tab to an existing window, and native tabs break tiling window managers such as AeroSpace, so when Ghostty is already running ask it for a real new window over AppleScript (Ghostty 1.3+). If Ghostty isn't running, a plain open already gives its first window.
         if let ghostty = ws.urlForApplication(withBundleIdentifier: ghosttyID) {
             let running = !NSRunningApplication.runningApplications(withBundleIdentifier: ghosttyID).isEmpty
-            if running && ghosttyNewWindow(at: path) { return }
+            let before: [String] = home == nil ? [] : windowIDs(ghosttyID)
+            if running {
+                // Never fall back to `open folder` here: that adds a tab to a Ghostty window that
+                // may be on another workspace, which makes AeroSpace jump there.
+                if ghosttyNewWindow(at: path) {
+                    if let home { placeNewWindow(bundleID: ghosttyID, home: home, before: before) }
+                } else {
+                    showGhosttyAutomationAlert()
+                }
+                return
+            }
             ws.open([folder], withApplicationAt: ghostty, configuration: NSWorkspace.OpenConfiguration())
+            if let home { placeNewWindow(bundleID: ghosttyID, home: home, before: before) }
             return
         }
-        guard let terminal = ws.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
+        guard let terminal = ws.urlForApplication(withBundleIdentifier: terminalID) else { return }
+        let before: [String] = home == nil ? [] : windowIDs(terminalID)
         ws.open([folder], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+        if let home { placeNewWindow(bundleID: terminalID, home: home, before: before) }
     }
 
     private static let ghosttyID = "com.mitchellh.ghostty"
 
-    /// Asks a running Ghostty for a new window in `path`. Returns false if the script fails, for example on Ghostty older than 1.3 or when Automation permission is denied, so the caller can fall back.
+    /// Asks a running Ghostty for a new window in `path`. Returns false if the script fails, for example on Ghostty older than 1.3 or when Automation permission is denied. There is deliberately no `activate`: it would bring Ghostty's windows on other workspaces to the front and make AeroSpace switch there; the new window is focused through AeroSpace afterwards.
     private static func ghosttyNewWindow(at path: String) -> Bool {
         let quoted = path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         let source = """
@@ -269,7 +287,6 @@ final class ContextMenuBuilder: NSObject {
             set cfg to new surface configuration
             set initial working directory of cfg to "\(quoted)"
             new window with configuration cfg
-            activate
         end tell
         """
         guard let script = NSAppleScript(source: source) else { return false }
@@ -277,6 +294,84 @@ final class ContextMenuBuilder: NSObject {
         script.executeAndReturnError(&error)
         if let error { NSLog("FiloBroot: Ghostty AppleScript failed: \(error)") }
         return error == nil
+    }
+
+    private static func showGhosttyAutomationAlert() {
+        let alert = NSAlert()
+        alert.messageText = "FiloBroot could not open a Ghostty window"
+        alert.informativeText = "Allow FiloBroot to control Ghostty under System Settings > Privacy & Security > Automation, and make sure Ghostty is version 1.3 or newer."
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Open Privacy Settings")
+        if alert.runModal() == .alertSecondButtonReturn,
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: AeroSpace
+
+    private static let aerospaceCandidates = ["/opt/homebrew/bin/aerospace", "/usr/local/bin/aerospace"]
+
+    /// Runs `aerospace` and returns its trimmed stdout, or nil when AeroSpace is missing, fails or does not answer within `timeout` seconds (so FiloBroot never hangs on it).
+    private static func aerospace(_ args: [String], timeout: TimeInterval = 1.5) -> String? {
+        guard let exe = aerospaceCandidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return nil }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: exe)
+        process.arguments = args
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
+        do { try process.run() } catch { return nil }
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()
+            return nil
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        guard process.terminationStatus == 0 else { return nil }
+        let text = (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text
+    }
+
+    /// Windows of one app on all monitors as (AeroSpace window id, workspace), or nil if AeroSpace does not answer.
+    private static func terminalWindows(_ bundleID: String) -> [(id: String, workspace: String)]? {
+        guard let out = aerospace(["list-windows", "--monitor", "all", "--format", "%{window-id}|%{workspace}|%{app-bundle-id}"]) else { return nil }
+        var result: [(id: String, workspace: String)] = []
+        for line in out.split(separator: "\n") {
+            let fields = line.split(separator: "|", omittingEmptySubsequences: false)
+            guard fields.count >= 3, fields[2].trimmingCharacters(in: .whitespaces).lowercased() == bundleID.lowercased() else { continue }
+            result.append((id: fields[0].trimmingCharacters(in: .whitespaces), workspace: fields[1].trimmingCharacters(in: .whitespaces)))
+        }
+        return result
+    }
+
+    private static func windowIDs(_ bundleID: String) -> [String] {
+        (terminalWindows(bundleID) ?? []).map { $0.id }
+    }
+
+    /// Waits (off the main thread) for a new window of `bundleID`, moves it to workspace `home` if it appeared elsewhere, goes back to `home` if that switched the workspace, and focuses the window. Mirrors here_place in ~/bin/here-lib.zsh.
+    private static func placeNewWindow(bundleID: String, home: String, before: [String]) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var fresh: [(id: String, workspace: String)] = []
+            for _ in 0..<25 {   // up to ~5 s, a cold start of the terminal can be slow
+                Thread.sleep(forTimeInterval: 0.2)
+                guard let now = terminalWindows(bundleID) else { return }
+                fresh = now.filter { !before.contains($0.id) }
+                if !fresh.isEmpty {
+                    Thread.sleep(forTimeInterval: 0.3)
+                    if let again = terminalWindows(bundleID) { fresh = again.filter { !before.contains($0.id) } }
+                    break
+                }
+            }
+            guard let newest = fresh.max(by: { (Int($0.id) ?? 0) < (Int($1.id) ?? 0) }) else { return }
+            if newest.workspace != home {
+                guard aerospace(["move-node-to-workspace", "--window-id", newest.id, home]) != nil else { return }
+                if aerospace(["list-workspaces", "--focused"]) != home { _ = aerospace(["workspace", home]) }
+            }
+            _ = aerospace(["focus", "--window-id", newest.id])
+        }
     }
 
     @objc private func openWithApp(_ sender: NSMenuItem) {
