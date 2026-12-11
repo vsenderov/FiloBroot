@@ -17,7 +17,7 @@
 
 ## Install from a release
 
-The app is **not notarized** (that needs a paid Apple Developer account), so macOS will warn the first time. It is open source and built by GitHub Actions from the tagged source, so you can also [build it yourself](#build-from-source).
+The app is **not notarized** (that needs a paid Apple Developer account), so macOS will warn the first time. It is open source and the release is built from the tagged source with `scripts/build.sh --native` on an Apple Silicon Mac, so you can also [build it yourself](#build-from-source).
 
 1. Download `FiloBroot-<version>-arm64.zip` from the [Releases page](https://github.com/vsenderov/FiloBroot/releases) and unzip it.
 2. Move `FiloBroot.app` to `/Applications`.
