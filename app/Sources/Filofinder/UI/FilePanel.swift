@@ -182,8 +182,11 @@ final class FilePanel: NSView {
     }
 
     func scrollToTop() {
-        gridScroll.contentView.scroll(to: .zero)
-        listScroll.contentView.scroll(to: .zero)
+        // The top is above zero when the scroll view has an inset (the list's
+        // column header); scrolling to zero would hide the first row under it.
+        for scroll in [gridScroll, listScroll] {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentView.contentInsets.top))
+        }
         gridScroll.reflectScrolledClipView(gridScroll.contentView)
         listScroll.reflectScrolledClipView(listScroll.contentView)
     }
