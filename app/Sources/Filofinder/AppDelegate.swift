@@ -77,18 +77,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let on = DefaultBrowser.isDefault
         let alert = NSAlert()
         if on {
-            alert.messageText = "\(AppName.current) is your default file browser"
-            alert.informativeText = "\"Show in Finder\" in other apps opens \(AppName.current). Switch back to Finder?"
+            alert.messageText = "FiloBroot is your default file browser"
+            alert.informativeText = "\"Show in Finder\" in other apps opens FiloBroot. Switch back to Finder?"
             alert.addButton(withTitle: "Use Finder")
         } else {
-            alert.messageText = "Make \(AppName.current) the default file browser?"
-            alert.informativeText = "\"Show in Finder\" and \"Show in folder\" in other apps (browser downloads, editors…) will open \(AppName.current) instead. Finder, the Desktop and the system Open/Save windows stay as they are.\n\nOther apps pick this up after they're restarted. You can switch back here at any time."
+            alert.messageText = "Make FiloBroot the default file browser?"
+            alert.informativeText = "\"Show in Finder\" and \"Show in folder\" in other apps (browser downloads, editors…) will open FiloBroot instead. Finder, the Desktop and the system Open/Save windows stay as they are.\n\nOther apps pick this up after they're restarted. You can switch back here at any time."
             alert.addButton(withTitle: "Make Default")
         }
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         DefaultBrowser.set(!on)
-        UI.hud(on ? "Finder is the default file browser again" : "\(AppName.current) is now the default file browser",
+        UI.hud(on ? "Finder is the default file browser again" : "FiloBroot is now the default file browser",
                in: NSApp.keyWindow)
     }
 

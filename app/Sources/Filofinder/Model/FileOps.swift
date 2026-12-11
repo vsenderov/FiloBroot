@@ -371,7 +371,7 @@ final class FileOps {
                 progress(i)
                 let name = (p as NSString).lastPathComponent
                 guard let original = TrashBook.original(for: p) else {
-                    errors.append("\(name): its original location is unknown (it wasn’t deleted with \(AppName.current)). Use Finder’s Put Back.")
+                    errors.append("\(name): its original location is unknown (it wasn’t deleted with FiloBroot). Use Finder’s Put Back.")
                     continue
                 }
                 let dir = (original as NSString).deletingLastPathComponent
