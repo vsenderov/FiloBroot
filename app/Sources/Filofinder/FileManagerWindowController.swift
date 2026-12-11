@@ -72,6 +72,8 @@ final class FileManagerWindowController: NSWindowController, NSWindowDelegate, N
     /// Click-to-focus for split panes. Mouse-enter must not focus; this only sees mouse-up.
     private var clickFocusMonitor: Any?
     private let split = TintSplitView()
+    private static let toolbarHeight: CGFloat = 40
+    private var trafficLights: TrafficLights?
     private let frameMonitor = FrameMonitor()
     private var frameText = ""
 
@@ -84,9 +86,6 @@ final class FileManagerWindowController: NSWindowController, NSWindowDelegate, N
                               backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        // Experimental: a system toolbar (even empty) makes macOS draw the larger traffic lights; our own bar is a plain view.
-        window.toolbar = NSToolbar(identifier: "FiloBrootMain")
-        window.toolbarStyle = .unified
         window.tabbingMode = .disallowed // captools has its own tab bar
         // FiloBroot: 900 pt kept the window from getting narrow in a tiled layout; the breadcrumb bar clips its path, so a smaller minimum is fine.
         window.minSize = NSSize(width: 280, height: 480)
@@ -99,6 +98,8 @@ final class FileManagerWindowController: NSWindowController, NSWindowDelegate, N
         installClickFocus()
         load(leftTab)
         refreshAll()
+        // Window buttons on our toolbar's centre line (#6, from upstream FiloFinder 0.1.2 and 0.1.3).
+        trafficLights = TrafficLights(window: window, barHeight: Self.toolbarHeight)
     }
 
     deinit {
@@ -197,7 +198,7 @@ final class FileManagerWindowController: NSWindowController, NSWindowDelegate, N
         panes.addArrangedSubview(leftPane)
         panes.addArrangedSubview(rightPane)
 
-        let top = UI.bar(material: .titlebar, height: 40)
+        let top = UI.bar(material: .titlebar, height: Self.toolbarHeight)
         toolbar.translatesAutoresizingMaskIntoConstraints = false
         top.addSubview(toolbar)
         pin(toolbar, to: top)
@@ -319,6 +320,7 @@ final class FileManagerWindowController: NSWindowController, NSWindowDelegate, N
             window?.contentView?.needsDisplay = true
             window?.contentView?.subviews.forEach { $0.needsDisplay = true }
         }
+        trafficLights?.place()
     }
 
     /// Something outside Filofinder changed a visible folder: re-list it,
