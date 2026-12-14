@@ -41,6 +41,10 @@ pub struct EntryRow {
     pub size: u64,
     /// Milliseconds since the Unix epoch.
     pub modified_ms: i64,
+    /// Milliseconds since the Unix epoch; 0 if unknown (broot tree rows).
+    pub created_ms: i64,
+    /// When the item was put in its folder ("Date Added"); 0 if unknown.
+    pub added_ms: i64,
     pub hidden: bool,
     /// Tree (broot) results only, else 0: 1 = direct child of the root.
     /// `name` is then the path relative to the root, e.g. "src/main.rs".
@@ -103,6 +107,22 @@ pub enum SortField {
     Name,
     Kind,
     Size,
+    Modified,
+    Created,
+    Added,
+}
+
+impl From<SortField> for core::SortField {
+    fn from(f: SortField) -> Self {
+        match f {
+            SortField::Name => Self::Name,
+            SortField::Kind => Self::Kind,
+            SortField::Size => Self::Size,
+            SortField::Modified => Self::Modified,
+            SortField::Created => Self::Created,
+            SortField::Added => Self::Added,
+        }
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -146,12 +166,7 @@ impl ListingHandle {
     }
 
     pub fn set_view(&self, field: SortField, descending: bool, query: String) {
-        let field = match field {
-            SortField::Name => core::SortField::Name,
-            SortField::Kind => core::SortField::Kind,
-            SortField::Size => core::SortField::Size,
-        };
-        self.lock().set_view(field, descending, &query);
+        self.lock().set_view(field.into(), descending, &query);
     }
 
     pub fn counts(&self) -> ListingCounts {
@@ -169,6 +184,8 @@ impl ListingHandle {
             kind: r.kind.into(),
             size: r.size,
             modified_ms: r.modified_ms,
+            created_ms: r.created_ms,
+            added_ms: r.added_ms,
             hidden: r.hidden,
             depth: r.depth,
             direct_match: r.direct_match,

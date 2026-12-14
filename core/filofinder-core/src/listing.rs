@@ -58,6 +58,9 @@ pub(crate) struct RawEntry {
     pub kind: Kind,
     pub size: u64,
     pub modified_ms: i64,
+    pub created_ms: i64,
+    /// When the item was put in its folder ("Date Added"); 0 if unknown.
+    pub added_ms: i64,
     pub flags: u32,
     pub file_id: u64,
 }
@@ -67,6 +70,8 @@ pub struct Row<'a> {
     pub kind: Kind,
     pub size: u64,
     pub modified_ms: i64,
+    pub created_ms: i64,
+    pub added_ms: i64,
     pub hidden: bool,
     pub file_id: u64,
     /// Tree listings only (0 otherwise): 1 = direct child of the root.
@@ -102,6 +107,8 @@ pub struct Listing {
     kinds: Vec<Kind>,
     sizes: Vec<u64>,
     modified: Vec<i64>,
+    created: Vec<i64>,
+    added: Vec<i64>,
     hidden: Vec<bool>,
     file_ids: Vec<u64>,
     /// Display order: indexes into the columns above.
@@ -151,6 +158,8 @@ impl Listing {
             kind: self.kinds[col],
             size: self.sizes[col],
             modified_ms: self.modified[col],
+            created_ms: self.created[col],
+            added_ms: self.added[col],
             hidden: self.hidden[col],
             file_id: self.file_ids[col],
             depth: self.depths.get(col).copied().unwrap_or(0),
@@ -186,6 +195,9 @@ impl Listing {
             l.kinds.push(kind);
             l.sizes.push(if kind == Kind::File { e.size } else { 0 });
             l.modified.push(e.modified_ms);
+            // broot's tree rows carry only the modification date.
+            l.created.push(0);
+            l.added.push(0);
             l.hidden.push(e.hidden);
             l.file_ids.push(e.file_id);
             l.depths.push(e.depth);
@@ -207,6 +219,8 @@ impl Listing {
         self.kinds.push(kind);
         self.sizes.push(if kind == Kind::File { e.size } else { 0 });
         self.modified.push(e.modified_ms);
+        self.created.push(e.created_ms);
+        self.added.push(e.added_ms);
         self.hidden.push(hidden);
         self.file_ids.push(e.file_id);
     }
@@ -240,6 +254,9 @@ impl Listing {
                 SortField::Name => natural_cmp(self.name_at(a), self.name_at(b)),
                 SortField::Kind => natural_cmp(self.ext_at(a), self.ext_at(b)),
                 SortField::Size => self.sizes[a].cmp(&self.sizes[b]),
+                SortField::Modified => self.modified[a].cmp(&self.modified[b]),
+                SortField::Created => self.created[a].cmp(&self.created[b]),
+                SortField::Added => self.added[a].cmp(&self.added[b]),
             };
             let by_field = if descending { by_field.reverse() } else { by_field };
             db.cmp(&da).then(by_field).then_with(|| natural_cmp(self.name_at(a), self.name_at(b)))
@@ -283,6 +300,10 @@ pub enum SortField {
     /// File type (extension), like captools' "Type" column.
     Kind,
     Size,
+    Modified,
+    Created,
+    /// When the item was put in its folder.
+    Added,
 }
 
 /// Image types the UI thumbnails and counts as images.
@@ -349,6 +370,9 @@ pub fn list_paths(paths: &[String], title: &str, show_hidden: bool) -> Listing {
         listing.kinds.push(kind);
         listing.sizes.push(if kind == Kind::File { meta.len() } else { 0 });
         listing.modified.push(modified_ms);
+        let created_ms = meta.created().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
+        listing.created.push(created_ms);
+        listing.added.push(created_ms);
         listing.hidden.push(hidden);
         listing.file_ids.push(meta.st_ino());
     }
@@ -378,7 +402,21 @@ fn read_with_readdir(dir: &Path, sink: &mut dyn FnMut(RawEntry), unreadable: &mu
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_millis() as i64);
-        sink(RawEntry { name, kind, size: meta.len(), modified_ms, flags: meta.st_flags(), file_id: meta.st_ino() });
+        let created_ms = meta
+            .created()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as i64);
+        sink(RawEntry {
+            name,
+            kind,
+            size: meta.len(),
+            modified_ms,
+            created_ms,
+            added_ms: created_ms,
+            flags: meta.st_flags(),
+            file_id: meta.st_ino(),
+        });
     }
     Ok(())
 }

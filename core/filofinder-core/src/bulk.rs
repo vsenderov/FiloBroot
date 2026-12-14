@@ -18,9 +18,11 @@ const ATTR_BIT_MAP_COUNT: u16 = 5;
 
 const ATTR_CMN_NAME: u32 = 0x0000_0001;
 const ATTR_CMN_OBJTYPE: u32 = 0x0000_0008;
+const ATTR_CMN_CRTIME: u32 = 0x0000_0200;
 const ATTR_CMN_MODTIME: u32 = 0x0000_0400;
 const ATTR_CMN_FLAGS: u32 = 0x0004_0000;
 const ATTR_CMN_FILEID: u32 = 0x0200_0000;
+const ATTR_CMN_ADDEDTIME: u32 = 0x1000_0000;
 const ATTR_CMN_ERROR: u32 = 0x2000_0000;
 const ATTR_CMN_RETURNED_ATTRS: u32 = 0x8000_0000;
 const ATTR_FILE_DATALENGTH: u32 = 0x0000_0200;
@@ -91,9 +93,11 @@ pub(crate) fn read_with_bulk(dir: &Path, sink: &mut dyn FnMut(RawEntry), unreada
             | ATTR_CMN_NAME
             | ATTR_CMN_ERROR
             | ATTR_CMN_OBJTYPE
+            | ATTR_CMN_CRTIME
             | ATTR_CMN_MODTIME
             | ATTR_CMN_FLAGS
-            | ATTR_CMN_FILEID,
+            | ATTR_CMN_FILEID
+            | ATTR_CMN_ADDEDTIME,
         volattr: 0,
         dirattr: 0,
         fileattr: ATTR_FILE_DATALENGTH,
@@ -163,10 +167,14 @@ fn parse_entry(buf: &[u8], mut pos: usize) -> Option<RawEntry> {
         };
     }
 
+    let millis = |ts: libc::timespec| ts.tv_sec * 1000 + ts.tv_nsec / 1_000_000;
+    let mut created_ms = 0i64;
+    if common & ATTR_CMN_CRTIME != 0 {
+        created_ms = millis(take(buf, &mut pos)?);
+    }
     let mut modified_ms = 0i64;
     if common & ATTR_CMN_MODTIME != 0 {
-        let ts: libc::timespec = take(buf, &mut pos)?;
-        modified_ms = ts.tv_sec * 1000 + ts.tv_nsec / 1_000_000;
+        modified_ms = millis(take(buf, &mut pos)?);
     }
 
     let mut flags = 0u32;
@@ -179,6 +187,11 @@ fn parse_entry(buf: &[u8], mut pos: usize) -> Option<RawEntry> {
         file_id = take(buf, &mut pos)?;
     }
 
+    let mut added_ms = 0i64;
+    if common & ATTR_CMN_ADDEDTIME != 0 {
+        added_ms = millis(take(buf, &mut pos)?);
+    }
+
     let mut size = 0u64;
     if returned.fileattr & ATTR_FILE_DATALENGTH != 0 {
         size = take::<i64>(buf, &mut pos)?.max(0) as u64;
@@ -187,5 +200,5 @@ fn parse_entry(buf: &[u8], mut pos: usize) -> Option<RawEntry> {
     if name.is_empty() {
         return None;
     }
-    Some(RawEntry { name, kind, size, modified_ms, flags, file_id })
+    Some(RawEntry { name, kind, size, modified_ms, created_ms, added_ms, flags, file_id })
 }

@@ -88,6 +88,15 @@ mod view_tests {
         assert_eq!(names(&l), ["Zeta", "b.png", "c.jpg", "a.txt"]); // folders stay first
         l.set_view(SortField::Kind, false, "");
         assert_eq!(names(&l), ["Zeta", "c.jpg", "b.png", "a.txt"]);
+        // Date columns: every file was just created, so the dates are real and the sort works both ways.
+        assert!(l.row(1).unwrap().modified_ms > 0 && l.row(1).unwrap().created_ms > 0);
+        for f in [SortField::Modified, SortField::Created, SortField::Added] {
+            for descending in [false, true] {
+                l.set_view(f, descending, "");
+                assert_eq!(names(&l)[0], "Zeta"); // folders stay first
+                assert_eq!(l.len(), 4);
+            }
+        }
         l.set_view(SortField::Name, false, "PNG");
         assert_eq!(names(&l), ["b.png"]);
         assert_eq!(l.total(), 4);
