@@ -47,8 +47,9 @@ final class FileManagerWindowController: NSWindowController, NSWindowDelegate, N
         set { UserDefaults.standard.set(newValue, forKey: "showPreview") }
     }
     private var showHidden = false
-    private var sortField: SortField = .name
-    private var sortDescending = false
+
+    /// The sort order of the folder a tab shows (remembered per folder).
+    func sort(for tab: Tab) -> Sorting.Choice { Sorting.choice(for: tab.path) }
 
     // MARK: Views
 
@@ -480,7 +481,8 @@ final class FileManagerWindowController: NSWindowController, NSWindowDelegate, N
         if target != nil { cancelTreeSearch(tab) }
         // Only tag tabs use the old substring filter; folders filter through broot.
         let virtual = Tags.tag(fromPath: path) != nil
-        let hidden = showHidden, field = sortField, desc = sortDescending, query = target == nil && virtual ? tab.query : ""
+        let sort = Sorting.choice(for: path)
+        let hidden = showHidden, field = sort.field, desc = sort.descending, query = target == nil && virtual ? tab.query : ""
         tab.loading = true
         // A slow open is almost always macOS checking privacy permission
         // (Desktop, Documents, Downloads, drives). Say so instead of looking frozen.
@@ -1084,7 +1086,8 @@ final class FileManagerWindowController: NSWindowController, NSWindowDelegate, N
         tab.query = query
         if tab.isVirtual {
             guard let listing = tab.listing else { return }
-            listing.setView(field: sortField, descending: sortDescending, query: query)
+            let order = sort(for: tab)
+            listing.setView(field: order.field, descending: order.descending, query: query)
             tab.resetRows()
             pane(showing: tab)?.panel.reload()
         } else {
@@ -1195,12 +1198,20 @@ final class FileManagerWindowController: NSWindowController, NSWindowDelegate, N
     }
 
     func setSort(_ field: SortField, descending: Bool) {
-        sortField = field
-        sortDescending = descending
-        guard let listing = activeTab.listing, !activeTab.isTree else { return }
-        listing.setView(field: field, descending: descending, query: activeTab.query)
-        activeTab.resetRows()
-        pane(showing: activeTab)?.panel.reload()
+        let tab = activeTab
+        Sorting.set(.init(field: field, descending: descending), for: tab.path)
+        // The plain folder keeps the new order while a broot search is shown,
+        // so clearing the search brings it back sorted.
+        if let folder = tab.folderListing, tab.listing !== folder {
+            folder.setView(field: field, descending: descending, query: "")
+        }
+        guard let listing = tab.listing, !tab.isTree else {
+            pane(showing: tab)?.panel.reload() // the header arrow still follows the choice
+            return
+        }
+        listing.setView(field: field, descending: descending, query: tab.query)
+        tab.resetRows()
+        pane(showing: tab)?.panel.reload()
     }
 
     // MARK: Opening
@@ -1313,10 +1324,20 @@ final class FileManagerWindowController: NSWindowController, NSWindowDelegate, N
         return onItems && !paths.isEmpty ? contextMenus.itemMenu(for: paths) : contextMenus.backgroundMenu()
     }
 
-    var currentSort: SortField { sortField }
+    var currentSort: SortField { sort(for: activeTab).field }
 
     @objc func sortMenuChosen(_ sender: NSMenuItem) {
-        setSort(sender.tag == 1 ? .kind : sender.tag == 2 ? .size : .name, descending: false)
+        guard SortField.allCases.indices.contains(sender.tag) else { return }
+        let field = SortField.allCases[sender.tag]
+        // Choosing the current field again flips its direction.
+        let current = sort(for: activeTab)
+        setSort(field, descending: current.field == field ? !current.descending : field.startsDescending)
+    }
+
+    /// View Options > List Columns: show or hide one optional list column (both panes, every window).
+    @objc func toggleColumn(_ sender: NSMenuItem) {
+        guard FilePanel.optionalColumns.indices.contains(sender.tag) else { return }
+        FilePanel.toggleColumn(FilePanel.optionalColumns[sender.tag].0)
     }
 
     static func isZip(_ path: String) -> Bool {

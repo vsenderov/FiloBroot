@@ -67,6 +67,7 @@ final class FilePanel: NSView {
                                                object: gridScroll.contentView)
         gridScroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(tagColorsLoaded(_:)), name: Tags.colorsLoaded, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(columnsDidChange(_:)), name: Self.columnsChanged, object: nil)
     }
 
     /// Tag colours are read in the background; paint them on the rows that
@@ -116,16 +117,32 @@ final class FilePanel: NSView {
     }
 
     private func buildList() {
-        for (id, title, width, field) in [("check", "", 22.0, nil), ("name", "Name", 420.0, SortField.name),
-                                          ("type", "Type", 70.0, SortField.kind), ("size", "Size", 80.0, SortField.size)] {
+        // Upstream FiloFinder 326b4ae: date columns, every column sortable.
+        // "type" is the column id of the Kind column (its title says Kind).
+        let columns: [(String, String, CGFloat, SortField?)] = [
+            ("check", "", 22, nil), ("name", "Name", 380, .name), ("modified", "Date Modified", 150, .modified),
+            ("created", "Date Created", 150, .created), ("added", "Date Added", 150, .added),
+            ("type", "Kind", 70, .kind), ("size", "Size", 80, .size),
+        ]
+        for (id, title, width, field) in columns {
             let c = NSTableColumn(identifier: .init(id))
             c.title = title
             c.width = width
             if id == "check" { c.minWidth = 22; c.maxWidth = 22 } else { c.minWidth = 50 }
-            if id == "type" || id == "size" { c.headerCell.alignment = .right }
-            if let field { c.sortDescriptorPrototype = NSSortDescriptor(key: "\(field)", ascending: true) }
+            if id != "check" && id != "name" { c.headerCell.alignment = .right }
+            if let field { c.sortDescriptorPrototype = NSSortDescriptor(key: field.key, ascending: !field.startsDescending) }
+            c.isHidden = FilePanel.hiddenColumns.contains(id)
             list.addTableColumn(c)
         }
+        // Right-click on the header: tick the optional columns (see menuNeedsUpdate).
+        let headerMenu = NSMenu()
+        headerMenu.autoenablesItems = false
+        headerMenu.delegate = self
+        list.headerView?.menu = headerMenu
+        // Column widths and order are remembered per pane. Which columns are
+        // shown is the global hiddenColumns setting, applied in syncColumns().
+        list.autosaveName = "FiloBrootListColumns.\(side)"
+        list.autosaveTableColumns = true
         list.style = .fullWidth
         list.rowHeight = Z(36)
         list.intercellSpacing = NSSize(width: 6, height: 0)
@@ -149,6 +166,53 @@ final class FilePanel: NSView {
         list.backgroundColor = .controlBackgroundColor
     }
 
+    /// Optional list columns the user has switched off (or never switched on).
+    /// Global: both panes and every window use the same set.
+    static var hiddenColumns: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "hiddenColumns") ?? ["added", "created"]) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: "hiddenColumns") }
+    }
+    /// Column id and title. Name (and the multi-select check column) cannot be hidden.
+    static let optionalColumns = [("modified", "Date Modified"), ("created", "Date Created"), ("added", "Date Added"),
+                                  ("type", "Kind"), ("size", "Size")]
+    static let columnsChanged = Notification.Name("FiloBrootListColumnsChanged")
+
+    /// Shows or hides one optional column in every list.
+    static func toggleColumn(_ id: String) {
+        guard optionalColumns.contains(where: { $0.0 == id }) else { return }
+        var hidden = hiddenColumns
+        if hidden.contains(id) { hidden.remove(id) } else { hidden.insert(id) }
+        hiddenColumns = hidden
+        NotificationCenter.default.post(name: columnsChanged, object: nil)
+    }
+
+    @objc private func columnsDidChange(_ note: Notification) {
+        syncColumns()
+        if mode == .list { reloadVisible() } // cells of a newly shown column
+    }
+
+    @objc private func headerMenuToggle(_ sender: NSMenuItem) {
+        guard Self.optionalColumns.indices.contains(sender.tag) else { return }
+        Self.toggleColumn(Self.optionalColumns[sender.tag].0)
+    }
+
+    private var settingSortIndicator = false
+
+    /// Column visibility and the header's sort arrow for the folder shown.
+    private func syncColumns() {
+        for (id, _) in Self.optionalColumns {
+            let hidden = Self.hiddenColumns.contains(id)
+            if let c = list.tableColumn(withIdentifier: .init(id)), c.isHidden != hidden { c.isHidden = hidden }
+        }
+        let sort = fm.sort(for: tab)
+        let wanted = [NSSortDescriptor(key: sort.field.key, ascending: !sort.descending)]
+        if list.sortDescriptors != wanted {
+            settingSortIndicator = true
+            list.sortDescriptors = wanted
+            settingSortIndicator = false
+        }
+    }
+
     // MARK: - Updates
 
     /// Full reload after navigation, filter or sort changes.
@@ -162,6 +226,7 @@ final class FilePanel: NSView {
         gridScroll.isHidden = mode != .grid
         listScroll.isHidden = mode != .list
         list.tableColumn(withIdentifier: .init("check"))?.isHidden = !fm.multiSelect
+        syncColumns()
         if tab.loading && tab.listing == nil { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
         if mode == .grid {
             layout.invalidateLayout()
@@ -429,6 +494,12 @@ extension FilePanel: NSTableViewDataSource, NSTableViewDelegate {
             }
         case "type":
             cell.setText(entry.kind == .folder ? "Folder" : ((entry.name as NSString).lastPathComponent as NSString).pathExtension.uppercased())
+        case "modified":
+            cell.setText(FileDates.string(ms: entry.modifiedMs))
+        case "added":
+            cell.setText(FileDates.string(ms: entry.addedMs))
+        case "created":
+            cell.setText(FileDates.string(ms: entry.createdMs))
         default:
             cell.setText(entry.kind == .folder ? "--" : ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file))
         }
@@ -456,9 +527,15 @@ extension FilePanel: NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
-        guard let d = tableView.sortDescriptors.first, let key = d.key else { return }
-        let field: SortField = key == "\(SortField.kind)" ? .kind : key == "\(SortField.size)" ? .size : .name
+        guard !settingSortIndicator, let d = tableView.sortDescriptors.first, let field = d.key.flatMap(SortField.init(key:))
+        else { return }
+        fm.focus(side) // a header click in split view sorts the pane that was clicked
         fm.setSort(field, descending: !d.ascending)
+    }
+
+    /// The multi-select check column stays first.
+    func tableView(_ tableView: NSTableView, shouldReorderColumn columnIndex: Int, toColumn newColumnIndex: Int) -> Bool {
+        columnIndex != 0 && newColumnIndex != 0
     }
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
@@ -485,6 +562,27 @@ extension FilePanel: NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
         // Typing filters through broot instead (handleKey), so type-select is off.
         nil
+    }
+}
+
+// MARK: - Header menu
+
+extension FilePanel: NSMenuDelegate {
+    /// Right-click on the column header: Name (always shown) and the optional columns, ticked when shown.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let name = NSMenuItem(title: "Name", action: nil, keyEquivalent: "")
+        name.state = .on
+        name.isEnabled = false
+        menu.addItem(name)
+        let hidden = Self.hiddenColumns
+        for (tag, column) in Self.optionalColumns.enumerated() {
+            let item = NSMenuItem(title: column.1, action: #selector(headerMenuToggle(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = tag
+            item.state = hidden.contains(column.0) ? .off : .on
+            menu.addItem(item)
+        }
     }
 }
 

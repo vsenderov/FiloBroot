@@ -306,8 +306,8 @@ final class ToolbarView: DraggableBackgroundView {
         item("List", #selector(FM.setListView(_:)), on: fm.viewMode == .list, key: "1")
         menu.addItem(.separator())
         let sort = NSMenu()
-        for (title, field, tag) in [("Name", SortField.name, 0), ("Kind", SortField.kind, 1), ("Size", SortField.size, 2)] {
-            let i = NSMenuItem(title: title, action: #selector(FM.sortMenuChosen(_:)), keyEquivalent: "")
+        for (tag, field) in SortField.allCases.enumerated() {
+            let i = NSMenuItem(title: field.title, action: #selector(FM.sortMenuChosen(_:)), keyEquivalent: "")
             i.target = fm
             i.tag = tag
             i.state = fm.currentSort == field ? .on : .off
@@ -316,6 +316,17 @@ final class ToolbarView: DraggableBackgroundView {
         let sortItem = NSMenuItem(title: "Sort By", action: nil, keyEquivalent: "")
         sortItem.submenu = sort
         menu.addItem(sortItem)
+        let columns = NSMenu()
+        for (tag, column) in FilePanel.optionalColumns.enumerated() {
+            let i = NSMenuItem(title: column.1, action: #selector(FM.toggleColumn(_:)), keyEquivalent: "")
+            i.target = fm
+            i.tag = tag
+            i.state = FilePanel.hiddenColumns.contains(column.0) ? .off : .on
+            columns.addItem(i)
+        }
+        let columnsItem = NSMenuItem(title: "List Columns", action: nil, keyEquivalent: "")
+        columnsItem.submenu = columns
+        menu.addItem(columnsItem)
         menu.addItem(.separator())
         item("Bigger Name Text", #selector(FM.textLarger(_:)), key: "+", mods: [.command, .option])
         item("Smaller Name Text", #selector(FM.textSmaller(_:)), key: "-", mods: [.command, .option])
