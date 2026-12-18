@@ -156,8 +156,8 @@ final class ThumbnailLoader {
         NSGraphicsContext.current = ctx
         if !ctx.isFlipped {
             let flip = NSAffineTransform()
-            flip.translateX(by: 0, y: side)
-            flip.scaleX(by: 1, y: -1)
+            flip.translateX(by: 0, yBy: side)
+            flip.scaleX(by: 1, yBy: -1)
             flip.concat()
         }
 
